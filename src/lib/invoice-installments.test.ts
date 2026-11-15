@@ -21,7 +21,7 @@ describe("invoice-linked installment progress", () => {
     expect(remainingOf(purchase)).toMatchObject({ paid: 1, left: 9 });
   });
   it("overlapping manual and invoice payments and repeated payment rows count once", () => {
-    expect(remainingOf(purchase, [payment, payment, { ...payment, invoice_key: "2026-10" }])).paid).toBe(2);
+    expect(remainingOf(purchase, [payment, payment, { ...payment, invoice_key: "2026-10" }]).paid).toBe(2);
   });
   it("out-of-order invoice payment does not settle intervening installments", () => {
     const persisted = { ...purchase, installments_paid: 2, manual_installments_paid: 1 };
