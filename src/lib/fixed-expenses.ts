@@ -1,5 +1,5 @@
 import type { Tables } from "@/integrations/supabase/types";
-import { addMonths, monthKey, num, parseDate, toISODate } from "@/lib/finance";
+import { addMonths, invoiceKeyForDate, monthKey, num, parseDate, toISODate, type Card, type InvoicePayment } from "@/lib/finance";
 
 /**
  * Gastos fixos: compromissos recorrentes cadastrados pelo usuário (planejamento).
@@ -10,8 +10,13 @@ import { addMonths, monthKey, num, parseDate, toISODate } from "@/lib/finance";
 
 export type FixedExpense = Tables<"fixed_expenses">;
 export type FixedPayment = Tables<"fixed_expense_payments">;
-type Tx = Pick<Tables<"transactions">, "id" | "date" | "type" | "amount" | "description" | "category_id" | "card_id" | "invoice_payment_id"> &
+type Tx = Pick<Tables<"transactions">, "id" | "user_id" | "date" | "type" | "amount" | "description" | "category_id" | "card_id" | "invoice_payment_id"> &
   Partial<Pick<Tables<"transactions">, "payment_method">>;
+export type FixedInvoicePayment = InvoicePayment & { user_id?: string };
+export type FixedInvoiceContext = {
+  cards?: Card[];
+  invoicePayments?: FixedInvoicePayment[];
+};
 
 export type Frequency = "weekly" | "monthly" | "yearly" | "custom";
 
@@ -128,7 +133,7 @@ export function matchTransaction(f: FixedExpense, due: Date, transactions: Tx[],
   const tolerance = amountTolerance(f);
   const amount = num(f.amount);
   const candidates = transactions.filter((t) => {
-    if (t.type !== "expense" || t.invoice_payment_id || excluded.has(t.id)) return false;
+    if (t.user_id !== f.user_id || t.type !== "expense" || t.invoice_payment_id || excluded.has(t.id)) return false;
     const diff = dayDiff(parseDate(t.date), due);
     if (diff < -before || diff > after) return false;
     const delta = Math.abs(num(t.amount) - amount);
@@ -143,15 +148,18 @@ export function matchTransaction(f: FixedExpense, due: Date, transactions: Tx[],
  * Agenda de vencimentos com status
  * ------------------------------------------------------------------------ */
 
-export type DueStatus = "paga" | "registrada" | "vencida" | "em_breve" | "a_vencer";
+export type DueStatus = "paga" | "lancada_fatura" | "registrada" | "vencida" | "em_breve" | "a_vencer";
 
 export const STATUS_LABEL: Record<DueStatus, string> = {
-  paga: "Paga",
+  paga: "Pago",
+  lancada_fatura: "Lançado na fatura",
   registrada: "Lançamento encontrado",
   vencida: "Vencida",
   em_breve: "Vence em breve",
   a_vencer: "A vencer",
 };
+
+export const isCreditFixed = (fixed: Pick<FixedExpense, "payment_method">) => /credit/.test(fixed.payment_method ?? "");
 
 export type DueItem = {
   fixed: FixedExpense;
@@ -163,10 +171,18 @@ export type DueItem = {
   daysToDue: number;
   payment: FixedPayment | null;
   matched: Tx | null;
+  cardId: string | null;
+  invoiceKey: string | null;
 };
 
-/** true quando o vencimento já está coberto (pagamento marcado ou lançamento correspondente). */
-export const isSettled = (item: Pick<DueItem, "status">) => item.status === "paga" || item.status === "registrada";
+/** Coberto para o planejamento: inclusive uma cobrança já presente numa fatura ainda aberta. */
+export const isSettled = (item: Pick<DueItem, "status">) => item.status === "paga" || item.status === "registrada" || item.status === "lancada_fatura";
+/** Efetivamente pago/reconciliado; lançado na fatura continua pendente de caixa. */
+export const isPaid = (item: Pick<DueItem, "status">) => item.status === "paga" || item.status === "registrada";
+
+function invoiceWasPaid(cardId: string, invoiceKey: string, userId: string, payments: FixedInvoicePayment[]) {
+  return payments.some((payment) => payment.card_id === cardId && payment.invoice_key === invoiceKey && (!payment.user_id || payment.user_id === userId));
+}
 
 export function dueSchedule(
   fixedExpenses: FixedExpense[],
@@ -175,13 +191,15 @@ export function dueSchedule(
   today: Date,
   from: Date,
   to: Date,
+  invoiceContext: FixedInvoiceContext = {},
 ): DueItem[] {
   const linked = new Set(payments.map((p) => p.transaction_id).filter((id): id is string => Boolean(id)));
   const used = new Set(linked);
+  const invoicePayments = invoiceContext.invoicePayments ?? [];
   const items: DueItem[] = [];
   const ordered = [...fixedExpenses].sort((a, b) => a.created_at.localeCompare(b.created_at));
   ordered.forEach((f) => {
-    const own = payments.filter((p) => p.fixed_expense_id === f.id);
+    const own = payments.filter((p) => p.fixed_expense_id === f.id && p.user_id === f.user_id);
     occurrencesBetween(f, from, to).forEach((date) => {
       const key = periodKey(f, date);
       const payment = own.find((p) => p.period_key === key) ?? null;
@@ -189,27 +207,35 @@ export function dueSchedule(
       if (!f.active && !payment) return;
       const daysToDue = dayDiff(date, today);
       if (payment) {
-        items.push({ fixed: f, date, key, amount: num(payment.amount), status: "paga", daysToDue, payment, matched: null });
+        const invoicePaid = Boolean(payment.card_id && payment.invoice_key && (
+          payment.invoice_payment_id || invoiceWasPaid(payment.card_id, payment.invoice_key, f.user_id, invoicePayments)
+        ));
+        const status: DueStatus = payment.card_id && !invoicePaid ? "lancada_fatura" : "paga";
+        items.push({ fixed: f, date, key, amount: num(payment.amount), status, daysToDue, payment, matched: null, cardId: payment.card_id, invoiceKey: payment.invoice_key });
         return;
       }
       const matched = matchTransaction(f, date, transactions, used);
       if (matched) {
         used.add(matched.id);
-        items.push({ fixed: f, date, key, amount: num(matched.amount), status: "registrada", daysToDue, payment: null, matched });
+        const card = matched.card_id ? invoiceContext.cards?.find((c) => c.id === matched.card_id && c.user_id === f.user_id) : null;
+        const invoiceKey = card && matched.card_id ? invoiceKeyForDate(card, matched.date) : null;
+        const invoicePaid = Boolean(matched.card_id && invoiceKey && invoiceWasPaid(matched.card_id, invoiceKey, f.user_id, invoicePayments));
+        const status: DueStatus = invoiceKey ? (invoicePaid ? "paga" : "lancada_fatura") : "registrada";
+        items.push({ fixed: f, date, key, amount: num(matched.amount), status, daysToDue, payment: null, matched, cardId: matched.card_id, invoiceKey });
         return;
       }
       if (daysToDue < -OVERDUE_WINDOW_DAYS) return;
       const status: DueStatus = daysToDue < 0 ? "vencida" : daysToDue <= SOON_DAYS ? "em_breve" : "a_vencer";
-      items.push({ fixed: f, date, key, amount: num(f.amount), status, daysToDue, payment: null, matched: null });
+      items.push({ fixed: f, date, key, amount: num(f.amount), status, daysToDue, payment: null, matched: null, cardId: null, invoiceKey: null });
     });
   });
   return items.sort((a, b) => a.date.getTime() - b.date.getTime() || a.fixed.name.localeCompare(b.fixed.name));
 }
 
 /** Vencimentos ainda não cobertos entre hoje−45 dias e `until`: o que de fato falta pagar. */
-export function unpaidFixedDues(fixedExpenses: FixedExpense[], payments: FixedPayment[], transactions: Tx[], today: Date, until: Date) {
+export function unpaidFixedDues(fixedExpenses: FixedExpense[], payments: FixedPayment[], transactions: Tx[], today: Date, until: Date, invoiceContext: FixedInvoiceContext = {}) {
   const from = new Date(today.getTime() - OVERDUE_WINDOW_DAYS * DAY);
-  return dueSchedule(fixedExpenses, payments, transactions, today, from, until).filter((i) => !isSettled(i));
+  return dueSchedule(fixedExpenses, payments, transactions, today, from, until, invoiceContext).filter((i) => !isSettled(i));
 }
 
 export type FixedSummary = {
@@ -225,12 +251,12 @@ export type FixedSummary = {
   upcoming: DueItem[];
 };
 
-export function fixedSummary(fixedExpenses: FixedExpense[], payments: FixedPayment[], transactions: Tx[], today: Date): FixedSummary {
+export function fixedSummary(fixedExpenses: FixedExpense[], payments: FixedPayment[], transactions: Tx[], today: Date, invoiceContext: FixedInvoiceContext = {}): FixedSummary {
   const active = fixedExpenses.filter((f) => f.active);
   const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
   const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
-  const month = dueSchedule(fixedExpenses, payments, transactions, today, monthStart, monthEnd);
-  const window = dueSchedule(fixedExpenses, payments, transactions, today, new Date(today.getTime() - OVERDUE_WINDOW_DAYS * DAY), new Date(today.getTime() + 35 * DAY));
+  const month = dueSchedule(fixedExpenses, payments, transactions, today, monthStart, monthEnd, invoiceContext);
+  const window = dueSchedule(fixedExpenses, payments, transactions, today, new Date(today.getTime() - OVERDUE_WINDOW_DAYS * DAY), new Date(today.getTime() + 35 * DAY), invoiceContext);
   const monthDue = month.reduce((s, i) => s + i.amount, 0);
   const monthSettled = month.filter(isSettled).reduce((s, i) => s + i.amount, 0);
   return {
@@ -247,9 +273,9 @@ export function fixedSummary(fixedExpenses: FixedExpense[], payments: FixedPayme
 }
 
 /** Gastos fixos cujo valor pago subiu em relação ao período anterior (pagamentos marcados ou lançamentos encontrados). */
-export function fixedIncreases(fixedExpenses: FixedExpense[], payments: FixedPayment[], transactions: Tx[], today: Date) {
+export function fixedIncreases(fixedExpenses: FixedExpense[], payments: FixedPayment[], transactions: Tx[], today: Date, invoiceContext: FixedInvoiceContext = {}) {
   const from = addMonths(new Date(today.getFullYear(), today.getMonth(), 1), -6);
-  const settled = dueSchedule(fixedExpenses, payments, transactions, today, from, today).filter(isSettled);
+  const settled = dueSchedule(fixedExpenses, payments, transactions, today, from, today, invoiceContext).filter(isSettled);
   return fixedExpenses
     .map((f) => {
       const history = settled.filter((i) => i.fixed.id === f.id);

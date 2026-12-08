@@ -331,6 +331,9 @@ export type PayFixedInput = {
   /** Pagamentos de gastos fixos nunca criam despesas; podem vincular uma já existente. */
   mode: "status" | "link";
   transactionId?: string | null;
+  /** Present only when this occurrence was charged to a specific card invoice. */
+  cardId?: string | null;
+  invoiceKey?: string | null;
 };
 
 export function usePayFixedExpense() {
@@ -360,6 +363,8 @@ export function usePayFixedExpense() {
         due_date: input.dueDate,
         amount: input.amount,
         transaction_id: transactionId,
+        card_id: input.cardId ?? null,
+        invoice_key: input.invoiceKey ?? null,
         created_transaction: false,
       });
       if (error) {
@@ -370,11 +375,11 @@ export function usePayFixedExpense() {
         }
         throw error;
       }
-      return "paid" as const;
+      return input.cardId ? "linked" as const : "paid" as const;
     },
     onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ["fixed_expense_payments"] });
-      toast.success(result === "already" ? "Este vencimento já estava pago" : "Marcado como pago");
+      toast.success(result === "already" ? "Este vencimento já estava registrado" : result === "linked" ? "Vinculado à fatura" : "Marcado como pago");
     },
     onError: (e: Error) => toast.error(e.message),
   });

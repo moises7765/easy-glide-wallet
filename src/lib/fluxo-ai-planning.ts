@@ -149,7 +149,7 @@ export function cashPicture(context: FluxoAiContext, today: Date, until: Date): 
   // Gastos fixos cadastrados: só vencimentos ainda não cobertos (sem pagamento marcado
   // e sem lançamento correspondente), para nunca subtrair duas vezes.
   const fixed = context.fixedExpenses ?? [];
-  unpaidFixedDues(fixed, context.fixedPayments ?? [], context.transactions, today, until).forEach((due) =>
+  unpaidFixedDues(fixed, context.fixedPayments ?? [], context.transactions, today, until, { cards: context.cards, invoicePayments: payments }).forEach((due) =>
     obligations.push({ label: `${due.fixed.name}${due.status === "vencida" ? " (vencida)" : ""}${due.fixed.is_estimate ? " (estimado)" : ""}`, amount: due.amount, date: due.date, kind: "fixed" }),
   );
 
@@ -599,7 +599,8 @@ export function fixedExpensesAnswer(context: FluxoAiContext, now: Date = new Dat
     if (suggestions.length) lines.push("", `Encontrei ${suggestions.length} ${suggestions.length === 1 ? "possível recorrência" : "possíveis recorrências"} nos seus lançamentos (${suggestions.slice(0, 3).map((s) => s.name).join(", ")}). Elas aparecem lá como sugestão — só entram se você adicionar.`);
     return lines.join("\n");
   }
-  const s = fixedSummary(fixed, payments, context.transactions, today);
+  const invoiceContext = { cards: context.cards, invoicePayments: context.invoicePayments ?? [] };
+  const s = fixedSummary(fixed, payments, context.transactions, today, invoiceContext);
   const lines = ["**Gastos fixos**", ""];
   lines.push(`- **Comprometido por mês:** ${brl(s.monthlyTotal)} em ${s.activeCount} ${s.activeCount === 1 ? "gasto ativo" : "gastos ativos"}${s.pausedCount ? ` (${s.pausedCount} pausado${s.pausedCount > 1 ? "s" : ""}, fora da conta)` : ""}${s.estimateCount ? `; ${s.estimateCount} com valor estimado` : ""}.`);
   lines.push(`- **Neste mês:** ${brl(s.monthDue)} previstos · ${brl(s.monthSettled)} já pagos ou lançados · **faltam ${brl(s.monthRemaining)}**.`);
@@ -608,7 +609,7 @@ export function fixedExpensesAnswer(context: FluxoAiContext, now: Date = new Dat
     lines.push("", "**Próximos vencimentos**");
     next.forEach((i) => lines.push(`${STATUS_ICON[i.status] ?? "•"} ${shortDate(i.date)} · ${i.fixed.name} · ${i.fixed.is_estimate ? "~" : ""}${brl(i.amount)} · ${STATUS_LABEL[i.status]}`));
   } else lines.push("", "Nenhum vencimento pendente nos próximos 35 dias.");
-  const increases = fixedIncreases(fixed, payments, context.transactions, today);
+  const increases = fixedIncreases(fixed, payments, context.transactions, today, invoiceContext);
   if (increases.length) {
     lines.push("", "**Aumentaram**");
     increases.forEach((x) => lines.push(`- ${x.fixed.name}: ${brl(x.previous)} → ${brl(x.last)} (+${brl(x.delta)})`));

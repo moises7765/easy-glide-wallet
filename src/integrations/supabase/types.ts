@@ -237,11 +237,14 @@ export type Database = {
       fixed_expense_payments: {
         Row: {
           amount: number
+          card_id: string | null
           created_at: string
           created_transaction: boolean
           due_date: string
           fixed_expense_id: string
           id: string
+          invoice_key: string | null
+          invoice_payment_id: string | null
           paid_at: string
           period_key: string
           transaction_id: string | null
@@ -250,11 +253,14 @@ export type Database = {
         ComputedFields: never
         Insert: {
           amount?: number
+          card_id?: string | null
           created_at?: string
           created_transaction?: boolean
           due_date: string
           fixed_expense_id: string
           id?: string
+          invoice_key?: string | null
+          invoice_payment_id?: string | null
           paid_at?: string
           period_key: string
           transaction_id?: string | null
@@ -262,11 +268,14 @@ export type Database = {
         }
         Update: {
           amount?: number
+          card_id?: string | null
           created_at?: string
           created_transaction?: boolean
           due_date?: string
           fixed_expense_id?: string
           id?: string
+          invoice_key?: string | null
+          invoice_payment_id?: string | null
           paid_at?: string
           period_key?: string
           transaction_id?: string | null
@@ -274,10 +283,24 @@ export type Database = {
         }
         Relationships: [
           {
+            foreignKeyName: "fixed_expense_payments_card_id_fkey"
+            columns: ["card_id"]
+            isOneToOne: false
+            referencedRelation: "cards"
+            referencedColumns: ["id"]
+          },
+          {
             foreignKeyName: "fixed_expense_payments_fixed_expense_id_fkey"
             columns: ["fixed_expense_id"]
             isOneToOne: false
             referencedRelation: "fixed_expenses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "fixed_expense_payments_invoice_payment_id_fkey"
+            columns: ["invoice_payment_id"]
+            isOneToOne: false
+            referencedRelation: "card_invoice_payments"
             referencedColumns: ["id"]
           },
           {

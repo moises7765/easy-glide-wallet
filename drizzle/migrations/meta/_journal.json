@@ -29,6 +29,13 @@
       "when": 1794438653862,
       "tag": "0003_invoice_installment_progress",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796729814919,
+      "tag": "0004_fixed_expense_invoice_sync",
+      "breakpoints": true
     }
   ]
 }

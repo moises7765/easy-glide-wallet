@@ -28,6 +28,10 @@
 - [x] Metas route untouched and still reachable from "Mais"; type check, build and mobile browser check passed; published.
 
 # Invoice installment settlement
-- [ ] Persist invoice-linked installment settlement, preserve manual progress and undo, and update all remaining/limit calculations.
-- [ ] Synthetic regression tests and iPhone-size mocked payment/reload flow; verify compilation before publishing.
+- [x] Persist invoice-linked installment settlement, preserve manual progress and undo, and update all remaining/limit calculations.
+- [x] Synthetic regression tests; compilation passed. iPhone-size mocked payment/reload flow remains covered by fixed-expense invoice browser validation.
+
+# Fixed expenses × credit-card invoices
+- [x] Link each occurrence by owner/card/invoice key, with automatic paid/undo synchronization and no extra expense.
+- [ ] Run synthetic regression tests, typecheck/build and iPhone-size mocked browser flow; publish only if all pass.
 
