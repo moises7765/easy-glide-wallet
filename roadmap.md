@@ -33,5 +33,11 @@
 
 # Fixed expenses × credit-card invoices
 - [x] Link each occurrence by owner/card/invoice key, with automatic paid/undo synchronization and no extra expense.
-- [ ] Run synthetic regression tests, typecheck/build and iPhone-size mocked browser flow; publish only if all pass.
+- [x] Synthetic regression tests, typecheck and build.
+
+# Lançar gasto fixo no cartão
+- [ ] Replace invoice/transaction selection with one card selector containing every owned card, including MELI+.
+- [ ] Derive the invoice from the occurrence and card cycle; reconcile an existing charge or create one only on explicit launch.
+- [ ] Preserve idempotency, invoice-paid synchronization, installments and invoice_payment_id exclusions.
+- [ ] Run mocked tests, typecheck/build and an iPhone-size browser flow without real financial writes; publish only if all pass.
 

@@ -4,6 +4,7 @@ import { toast } from "sonner";
 
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables, TablesInsert, TablesUpdate } from "@/integrations/supabase/types";
+import { planFixedExpenseLaunch } from "@/lib/fixed-expense-launch";
 
 type TableName =
   | "transactions"
@@ -380,6 +381,115 @@ export function usePayFixedExpense() {
     onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ["fixed_expense_payments"] });
       toast.success(result === "already" ? "Este vencimento já estava registrado" : result === "linked" ? "Vinculado à fatura" : "Marcado como pago");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+}
+
+export type LaunchFixedInput = {
+  fixedExpenseId: string;
+  dueDate: string;
+  cardId: string;
+};
+
+/** Lança uma ocorrência no cartão somente por ação explícita, reconciliando cobranças existentes. */
+export function useLaunchFixedExpense() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: LaunchFixedInput) => {
+      const { data: auth } = await supabase.auth.getUser();
+      if (!auth.user) throw new Error("Sessão expirada");
+      const userId = auth.user.id;
+
+      const { data: fixed, error: fixedError } = await supabase
+        .from("fixed_expenses")
+        .select("*")
+        .eq("id", input.fixedExpenseId)
+        .eq("user_id", userId)
+        .single();
+      if (fixedError) throw fixedError;
+      const { data: card, error: cardError } = await supabase
+        .from("cards")
+        .select("*")
+        .eq("id", input.cardId)
+        .eq("user_id", userId)
+        .single();
+      if (cardError) throw cardError;
+
+      const [{ data: paymentRows, error: paymentsError }, { data: transactionRows, error: transactionsError }] = await Promise.all([
+        supabase.from("fixed_expense_payments").select("*").eq("user_id", userId),
+        supabase.from("transactions").select("*").eq("user_id", userId).eq("card_id", input.cardId).eq("type", "expense").is("invoice_payment_id", null),
+      ]);
+      if (paymentsError) throw paymentsError;
+      if (transactionsError) throw transactionsError;
+
+      const plan = planFixedExpenseLaunch({
+        fixed,
+        card,
+        dueDate: input.dueDate,
+        transactions: transactionRows ?? [],
+        payments: paymentRows ?? [],
+      });
+      if (plan.existingPayment) return "already" as const;
+
+      // O vínculo único da ocorrência funciona como trava de idempotência: um
+      // segundo toque não cria outra cobrança, mesmo antes da atualização da lista.
+      const { data: locked, error: lockError } = await supabase
+        .from("fixed_expense_payments")
+        .insert({
+          user_id: userId,
+          fixed_expense_id: fixed.id,
+          period_key: plan.periodKey,
+          due_date: input.dueDate,
+          amount: plan.amount,
+          transaction_id: plan.transaction?.id ?? null,
+          card_id: card.id,
+          invoice_key: plan.invoiceKey,
+          created_transaction: false,
+        })
+        .select("id")
+        .single();
+      if (lockError) {
+        if (lockError.code === "23505") {
+          const { data: repeated } = await supabase
+            .from("fixed_expense_payments")
+            .select("id")
+            .eq("fixed_expense_id", fixed.id)
+            .eq("period_key", plan.periodKey)
+            .maybeSingle();
+          if (repeated) return "already" as const;
+          throw new Error("Esta cobrança já está vinculada a outro vencimento");
+        }
+        throw lockError;
+      }
+
+      if (plan.charge) {
+        let createdTransactionId: string | null = null;
+        try {
+          const { data: created, error: chargeError } = await supabase
+            .from("transactions")
+            .insert(plan.charge as never)
+            .select("id")
+            .single();
+          if (chargeError) throw chargeError;
+          createdTransactionId = created.id;
+          const { error: linkError } = await supabase
+            .from("fixed_expense_payments")
+            .update({ transaction_id: created.id, created_transaction: true })
+            .eq("id", locked.id);
+          if (linkError) throw linkError;
+        } catch (error) {
+          // Compensa uma falha intermediária sem apagar nenhuma cobrança preexistente.
+          if (createdTransactionId) await supabase.from("transactions").delete().eq("id", createdTransactionId);
+          await supabase.from("fixed_expense_payments").delete().eq("id", locked.id);
+          throw error;
+        }
+      }
+      return "launched" as const;
+    },
+    onSuccess: (result) => {
+      qc.invalidateQueries();
+      toast.success(result === "already" ? "Este vencimento já estava lançado" : "Lançado na fatura");
     },
     onError: (e: Error) => toast.error(e.message),
   });

@@ -9,7 +9,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import type { Tables } from "@/integrations/supabase/types";
 import { brl, invoiceKeyForDate, monthLabel, parseDate, toISODate } from "@/lib/finance";
 import { FREQUENCIES, formToValues, isCreditFixed, parseAmountInput, validateFixedForm, type DueItem, type FixedExpense, type FixedForm } from "@/lib/fixed-expenses";
-import { useCreate, useDismissRecurrence, usePayFixedExpense, useRemove, useUpdate } from "@/lib/queries";
+import { useCreate, useDismissRecurrence, useLaunchFixedExpense, usePayFixedExpense, useRemove, useUpdate } from "@/lib/queries";
+import { fixedLaunchCards } from "@/lib/fixed-expense-launch";
 
 export function FixedSelect({ id, label, value, onChange, options }: { id: string; label: string; value: string; onChange: (value: string) => void; options: { value: string; label: string }[] }) {
   return <div className="space-y-1.5"><Label htmlFor={id}>{label}</Label><Select value={value} onValueChange={onChange}><SelectTrigger id={id}><SelectValue /></SelectTrigger><SelectContent>{options.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent></Select></div>;
@@ -59,30 +60,45 @@ export function FixedExpenseSheet({ initial, existing, signature, categories, to
 export function FixedPaymentSheet({ item, transactions, payments, cards, onClose }: { item: DueItem; transactions: Tables<"transactions">[]; payments: Tables<"fixed_expense_payments">[]; cards: Tables<"cards">[]; onClose: () => void }) {
   const credit = isCreditFixed(item.fixed);
   const [amount, setAmount] = useState(String(item.amount).replace(".", ","));
-  const [mode, setMode] = useState(credit ? "link" : "status");
+  const [mode, setMode] = useState("status");
   const [txId, setTxId] = useState("none");
+  const [cardId, setCardId] = useState("none");
   const [error, setError] = useState<string | null>(null);
   const pay = usePayFixedExpense();
+  const launch = useLaunchFixedExpense();
+  const busy = pay.isPending || launch.isPending;
   const linked = new Set(payments.map((p) => p.transaction_id));
-  const candidates = transactions.filter((t) => t.type === "expense" && !t.invoice_payment_id && !linked.has(t.id) && (credit ? Boolean(t.card_id) : !t.card_id) && Math.abs(parseDate(t.date).getTime() - item.date.getTime()) <= 45 * 86400000);
+  const candidates = transactions.filter((t) => t.type === "expense" && !t.invoice_payment_id && !linked.has(t.id) && !t.card_id && Math.abs(parseDate(t.date).getTime() - item.date.getTime()) <= 45 * 86400000);
   const selected = candidates.find((t) => t.id === txId);
-  const selectedCard = cards.find((card) => card.id === selected?.card_id && card.user_id === item.fixed.user_id);
-  const selectedInvoiceKey = selected && selectedCard ? invoiceKeyForDate(selectedCard, selected.date) : null;
-  return <BottomSheet open onOpenChange={(v) => !v && onClose()} title={`${credit ? "Fatura" : "Pagamento"} · ${item.fixed.name}`}>
+  const ownCards = fixedLaunchCards(cards, item.fixed.user_id);
+  const selectedCard = credit ? ownCards.find((card) => card.id === cardId) : null;
+  const selectedInvoiceKey = selectedCard ? invoiceKeyForDate(selectedCard, item.date) : null;
+  return <BottomSheet open onOpenChange={(v) => !v && onClose()} title={`${credit ? "Lançar" : "Pagamento"} · ${item.fixed.name}`}>
     <form className="space-y-4" onSubmit={async (e) => {
       e.preventDefault();
+      if (credit) {
+        if (!selectedCard) { setError("Escolha o cartão."); return; }
+        try { await launch.mutateAsync({ fixedExpenseId: item.fixed.id, dueDate: toISODate(item.date), cardId: selectedCard.id }); onClose(); } catch { setError("Não foi possível lançar na fatura. Tente novamente."); }
+        return;
+      }
       const value = mode === "link" && selected ? Number(selected.amount) : parseAmountInput(amount);
       if (!(value > 0)) { setError("Informe o valor pago."); return; }
       if (mode === "link" && !selected) { setError("Escolha o lançamento já registrado."); return; }
-      if (credit && (!selected?.card_id || !selectedInvoiceKey)) { setError("Escolha um lançamento de um cartão cadastrado."); return; }
-      try { await pay.mutateAsync({ fixedExpenseId: item.fixed.id, periodKey: item.key, dueDate: toISODate(item.date), amount: value, mode: mode === "link" ? "link" : "status", transactionId: selected?.id ?? null, cardId: credit ? selected?.card_id ?? null : null, invoiceKey: credit ? selectedInvoiceKey : null }); onClose(); } catch { setError("Não foi possível registrar. Tente novamente."); }
+      try { await pay.mutateAsync({ fixedExpenseId: item.fixed.id, periodKey: item.key, dueDate: toISODate(item.date), amount: value, mode: mode === "link" ? "link" : "status", transactionId: selected?.id ?? null }); onClose(); } catch { setError("Não foi possível registrar. Tente novamente."); }
     }}>
-      <p className="text-sm text-muted-foreground">Vencimento {item.date.toLocaleDateString("pt-BR")}. Nenhuma nova despesa será criada.</p>
-      {credit ? <p className="text-sm text-muted-foreground">Vincule a cobrança já existente no cartão. Ela ficará como <strong>Lançado na fatura</strong> e passará a <strong>Pago</strong> somente quando a fatura for quitada.</p> : <FixedSelect id="fixed-payment-mode" label="Registrar pagamento" value={mode} onChange={setMode} options={[{ value: "status", label: "Apenas marcar como paga" }, { value: "link", label: "Vincular lançamento existente" }]} />}
-      {mode === "link" ? <FixedSelect id="fixed-payment-tx" label={credit ? "Cobrança no cartão" : "Lançamento"} value={txId} onChange={setTxId} options={[{ value: "none", label: "Selecione" }, ...candidates.map((t) => ({ value: t.id, label: `${parseDate(t.date).toLocaleDateString("pt-BR")} · ${t.description || "Despesa"} · ${brl(Number(t.amount))}` }))]} /> : <div className="space-y-1.5"><Label htmlFor="fixed-paid-amount">Valor pago (R$)</Label><Input id="fixed-paid-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></div>}
-      {selectedInvoiceKey && <p className="text-xs text-muted-foreground">Fatura de {monthLabel(selectedInvoiceKey)} · {selectedCard?.name}. O pagamento da fatura continua sendo a única saída de dinheiro.</p>}
+      <p className="text-sm text-muted-foreground">Vencimento {item.date.toLocaleDateString("pt-BR")}.</p>
+      {credit ? <>
+        <p className="text-sm text-muted-foreground">Escolha somente o cartão. A fatura será identificada automaticamente e uma cobrança existente será reutilizada, sem duplicar.</p>
+        <FixedSelect id="fixed-launch-card" label="Qual cartão?" value={cardId} onChange={setCardId} options={[{ value: "none", label: "Selecione um cartão" }, ...ownCards.map((card) => ({ value: card.id, label: card.name }))]} />
+        {ownCards.length === 0 && <p className="text-sm text-muted-foreground">Nenhum cartão cadastrado. Cadastre o cartão antes de lançar este gasto.</p>}
+      </> : <>
+        <p className="text-sm text-muted-foreground">Nenhuma nova despesa será criada.</p>
+        <FixedSelect id="fixed-payment-mode" label="Registrar pagamento" value={mode} onChange={setMode} options={[{ value: "status", label: "Apenas marcar como paga" }, { value: "link", label: "Vincular lançamento existente" }]} />
+        {mode === "link" ? <FixedSelect id="fixed-payment-tx" label="Lançamento" value={txId} onChange={setTxId} options={[{ value: "none", label: "Selecione" }, ...candidates.map((t) => ({ value: t.id, label: `${parseDate(t.date).toLocaleDateString("pt-BR")} · ${t.description || "Despesa"} · ${brl(Number(t.amount))}` }))]} /> : <div className="space-y-1.5"><Label htmlFor="fixed-paid-amount">Valor pago (R$)</Label><Input id="fixed-paid-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></div>}
+      </>}
+      {selectedInvoiceKey && <p className="text-xs text-muted-foreground">Fatura de {monthLabel(selectedInvoiceKey)} · {selectedCard?.name}. O status será <strong>Lançado na fatura</strong> e mudará para <strong>Pago</strong> somente quando ela for quitada.</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      <Button className="w-full" disabled={pay.isPending} type="submit"><Check className="mr-2 h-4 w-4" />{pay.isPending ? "Registrando…" : credit ? "Vincular à fatura" : "Confirmar pagamento"}</Button>
+      <Button className="w-full" disabled={busy || (credit && ownCards.length === 0)} type="submit"><Check className="mr-2 h-4 w-4" />{busy ? "Registrando…" : credit ? "Lançar na fatura" : "Confirmar pagamento"}</Button>
     </form>
   </BottomSheet>;
 }
