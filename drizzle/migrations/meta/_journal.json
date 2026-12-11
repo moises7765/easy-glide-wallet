@@ -36,6 +36,13 @@
       "when": 1796729814919,
       "tag": "0004_fixed_expense_invoice_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796954725237,
+      "tag": "0005_atomic_fixed_expense_launch",
+      "breakpoints": true
     }
   ]
 }

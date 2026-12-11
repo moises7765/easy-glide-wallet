@@ -14,3 +14,5 @@
 - Do not add the `@streamdown/mermaid` plugin to the chat renderer: its graphlib chunk crashes Safari at load and blanks the app.
 - Fixed expenses are planning commitments, not transactions; share the pure fixed-expenses module between their page and Fluxo IA, and record payments separately or link existing transactions to avoid duplicate cash/consumption effects.
 - Installment settlement is the union of the manual paid prefix and matching card/invoice due-month payments; database triggers persist the effective installments_paid total, while all scheduled-line consumers pass invoice payments to finance helpers so out-of-order payments and undo never settle the wrong or future installments.
+
+- Explicit fixed-expense card launches use the authenticated SECURITY INVOKER `launch_fixed_expense` RPC; it locks the commitment and atomically reconciles/creates the charge plus occurrence link, preventing duplicate or incomplete writes. Invoice cycles derive from the occurrence date, never from a user-selected invoice.

@@ -706,7 +706,18 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      fixed_charge_invoice_key: {
+        Args: { p_closing: number; p_date: string; p_due: number }
+        Returns: string
+      }
+      launch_fixed_expense: {
+        Args: {
+          p_card_id: string
+          p_due_date: string
+          p_fixed_expense_id: string
+        }
+        Returns: string
+      }
     }
     Enums: {
       [_ in never]: never
