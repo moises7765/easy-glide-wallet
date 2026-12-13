@@ -51,7 +51,9 @@ BEGIN
   RETURNING id INTO manual;
   INSERT INTO public.fixed_expense_payments (id,user_id,fixed_expense_id,period_key,due_date,amount,card_id,invoice_key)
   VALUES
-    ('aaaaaaa3-aaaa-aaaa-aaaa-aaaaaaaaaaaa','11111111-1111-1111-1111-111111111111','aaaaaaa1-aaaa-aaaa-aaaa-aaaaaaaaaaaa','2026-12','2026-12-05',100,'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa','2026-12'),
+    ('aaaaaaa3-aaaa-aaaa-aaaa-aaaaaaaaaaaa','11111111-1111-1111-1111-111111111111','aaaaaaa1-aaaa-aaaa-aaaa-aaaaaaaaaaaa','2026-12','2026-12-05',100,'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa','2026-12');
+  INSERT INTO public.fixed_expense_payments (id,user_id,fixed_expense_id,period_key,due_date,amount,card_id,invoice_key)
+  VALUES
     ('bbbbbbb2-bbbb-bbbb-bbbb-bbbbbbbbbbbb','22222222-2222-2222-2222-222222222222','bbbbbbb1-bbbb-bbbb-bbbb-bbbbbbbbbbbb','2026-11','2026-11-05',100,'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb','2026-11')
   RETURNING id INTO other_user;
   SELECT id INTO other_month FROM public.fixed_expense_payments WHERE period_key='2026-12';
