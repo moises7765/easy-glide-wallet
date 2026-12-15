@@ -36,8 +36,9 @@
 - [x] Synthetic regression tests, typecheck and build.
 
 # Lançar gasto fixo no cartão
-- [ ] Replace invoice/transaction selection with one card selector containing every owned card, including MELI+.
-- [ ] Derive the invoice from the occurrence and card cycle; reconcile an existing charge or create one only on explicit launch.
-- [ ] Preserve idempotency, invoice-paid synchronization, installments and invoice_payment_id exclusions.
-- [ ] Run mocked tests, typecheck/build and an iPhone-size browser flow without real financial writes; publish only if all pass.
+- [x] Replace invoice/transaction selection with one card selector containing every owned card, including MELI+.
+- [x] Derive the invoice from the occurrence and card cycle; reconcile an existing charge or create one only on explicit launch.
+- [x] Preserve idempotency, invoice-paid synchronization, installments and invoice_payment_id exclusions.
+- [x] Run mocked tests, typecheck/build and an iPhone-size browser flow without real financial writes; publish only if all pass.
 
+- [x] 2026-12-15: disposable-database trigger tests (unprivileged user), 106 tests, typecheck, build and the iPhone-size launch → pay → reload → undo flow with a temporary account all passed; published.
